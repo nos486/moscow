@@ -1,0 +1,294 @@
+import '@fontsource-variable/vazirmatn/wght.css';
+import './style.css';
+import trip from './trip.json';
+import { dayDetails, stopDetails } from './details.js';
+import { clock, digits, el, KINDS, stopNumbers } from './text.js';
+import { MoscowScene } from './scene.js';
+
+const $ = (id) => document.getElementById(id);
+const ui = Object.fromEntries(
+  ['scene', 'labels', 'days', 'panel', 'when', 'name', 'open', 'stops', 'sheet', 'cover'].map((id) => [id, $(id)]),
+);
+const header = document.querySelector('header');
+const wide = matchMedia('(min-width: 900px), (max-height: 480px)'); // details sit beside the scene, not below it
+
+const state = { day: 0, stop: null, sheet: false };
+let scene = null;
+let ready = false;
+
+/* ---------- address: #/day/stop/info, both counted from 1 ---------- */
+
+const address = ({ day, stop, sheet }) =>
+  '#/' + [day + 1, stop === null ? (sheet ? 0 : null) : stop + 1, sheet ? 'info' : null].filter((x) => x !== null).join('/');
+
+function readAddress() {
+  const [day, stop, info] = location.hash.replace(/^#\/?/, '').split('/');
+  const d = trip.days[day - 1] ? day - 1 : 0;
+  return { day: d, stop: trip.days[d].stops[stop - 1] ? stop - 1 : null, sheet: info === 'info' };
+}
+
+function firstVisitDay() {
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Moscow' }).format(new Date());
+  return Math.max(
+    0,
+    trip.days.findIndex((d) => d.iso === today),
+  );
+}
+
+// `next` holds only what changes. Opening the sheet adds a history step, so the phone's back button closes it.
+function go(next, { fromHistory = false } = {}) {
+  const before = { ...state };
+  Object.assign(state, next);
+  const opened = state.sheet && !before.sheet;
+  if (!fromHistory) {
+    if (opened) history.pushState({ sheet: true }, '', address(state));
+    else history.replaceState(history.state, '', address(state));
+  }
+  drawUi();
+  if (!ready) return;
+  scene.setFree(freeSpace());
+  if (state.day !== before.day) scene.setDay(state.day);
+  if (state.day !== before.day || state.stop !== before.stop) state.stop === null ? scene.showDay() : scene.showStop(state.stop);
+  else if (state.sheet !== before.sheet) scene.reframe();
+}
+
+function closeSheet() {
+  if (!state.sheet) return;
+  if (history.state?.sheet) history.back();
+  else go({ sheet: false });
+}
+
+// Leaving the details keeps the place that was being read, even after stepping on from the first one.
+addEventListener('popstate', () => (state.sheet ? go({ sheet: false }) : go(readAddress(), { fromHistory: true })));
+
+/* ---------- panels ---------- */
+
+function drawDays() {
+  ui.days.replaceChildren(
+    ...trip.days.map((d, i) => {
+      const [weekday, number] = d.date.split(' ');
+      return el('button', { onclick: () => go({ day: i, stop: null, sheet: false }), 'aria-label': `${d.date}، ${d.title}` }, [
+        el('b', {}, number),
+        el('span', {}, weekday),
+      ]);
+    }),
+  );
+}
+
+function badge(stop, number) {
+  return el('i', { class: 'badge', style: `--kind:${KINDS[stop.kind].color}`, 'aria-hidden': 'true' }, number ? digits(number) : '');
+}
+
+function drawUi() {
+  const day = trip.days[state.day];
+  const numbers = stopNumbers(day);
+  const stop = day.stops[state.stop];
+  [...ui.days.children].forEach((b, i) => (i === state.day ? b.setAttribute('aria-current', 'date') : b.removeAttribute('aria-current')));
+
+  ui.when.textContent = stop ? clock(stop) : `${day.date}، ${day.gregorian}`;
+  ui.name.textContent = stop ? stop.name : day.title;
+  ui.open.textContent = stop ? 'مشخصات و لینک' : 'نکته‌های روز';
+
+  if (ui.stops.dataset.day !== String(state.day)) {
+    ui.stops.dataset.day = state.day;
+    ui.stops.replaceChildren(
+      el('button', { onclick: () => go({ stop: null }) }, 'کل روز'),
+      ...day.stops.map((s, i) => el('button', { onclick: () => go({ stop: i }) }, [badge(s, numbers[i]), s.name])),
+    );
+    ui.stops.scrollTo({ left: 0 });
+    drawLabels(day, numbers);
+  }
+  [...ui.stops.children].forEach((b, i) => {
+    const current = i === (state.stop === null ? 0 : state.stop + 1);
+    b.setAttribute('aria-pressed', current);
+    if (current) b.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' });
+  });
+
+  drawSheet(day, numbers);
+}
+
+function drawSheet(day, numbers) {
+  const wasOpen = ui.sheet.open;
+  ui.panel.inert = state.sheet && !wide.matches;
+  if (!state.sheet) {
+    if (wasOpen) {
+      ui.sheet.close();
+      ui.open.focus({ preventScroll: true });
+    }
+    return;
+  }
+  const { stop } = state;
+  const last = day.stops.length - 1;
+  const steps = el('div', { class: 'steps' }, [
+    el('button', { disabled: stop === null, onclick: () => go({ stop: stop === 0 ? null : stop - 1 }) }, stop === 0 ? 'کل روز' : 'قبلی'),
+    el(
+      'button',
+      { disabled: stop === last, onclick: () => go({ stop: stop === null ? 0 : stop + 1 }) },
+      stop === null ? 'اولین جا' : 'بعدی',
+    ),
+  ]);
+  const body = stop === null ? dayDetails(day) : stopDetails(day, stop);
+  const title = el('h2', { id: 'sheet-title', tabindex: '-1' }, stop === null ? day.title : day.stops[stop].name);
+  const close = el('button', { class: 'close', 'aria-label': 'بستن', onclick: closeSheet }, '×');
+  ui.sheet.replaceChildren(
+    el('div', { class: 'top' }, [stop === null ? '' : badge(day.stops[stop], numbers[stop]), title, close]),
+    el('div', { class: 'body' }, body),
+    steps,
+  );
+  if (!wasOpen) ui.sheet.show();
+  title.focus({ preventScroll: true });
+}
+
+/* ---------- labels over the map ---------- */
+
+let labels = [];
+
+function drawLabels(day, numbers) {
+  const seen = new Set();
+  labels = [];
+  day.stops.forEach((s, i) => {
+    if (seen.has(s.key)) return;
+    seen.add(s.key);
+    const name = el('span', {}, s.key === 'hotel' ? 'هتل' : s.key === 'airport' ? 'فرودگاه' : s.name);
+    const node = el('button', { 'aria-label': s.name, onclick: () => go({ stop: i, sheet: true }) }, [badge(s, numbers[i]), name]);
+    labels.push({ key: s.key, node, name });
+  });
+  ui.labels.replaceChildren(...labels.map((l) => l.node));
+}
+
+// Every stop keeps its number; a name shows only where it covers neither a number nor another name.
+function placeLabels() {
+  const shown = scene.isOverview;
+  ui.labels.hidden = !shown;
+  if (!shown) return;
+  const taken = [];
+  const free = (r) => taken.every((q) => r.x1 < q.x0 || r.x0 > q.x1 || r.y1 < q.y0 || r.y0 > q.y1);
+  for (const l of labels) {
+    l.point = scene.labelPoint(l.key);
+    l.node.style.transform = `translate(${l.point.x.toFixed(1)}px, ${l.point.y.toFixed(1)}px)`;
+    l.node.hidden = !l.point.visible;
+    taken.push({ x0: l.point.x - 15, x1: l.point.x + 15, y0: l.point.y - 15, y1: l.point.y + 15 });
+  }
+  for (const l of labels) {
+    const { x, y } = l.point;
+    l.width ||= l.name.offsetWidth;
+    const box = { x0: x - l.width / 2, x1: x + l.width / 2, y0: y - 42, y1: y - 17 };
+    const fits = box.x0 > 4 && box.x1 < innerWidth - 4 && free(box);
+    if (fits) taken.push(box);
+    l.name.style.visibility = fits ? '' : 'hidden';
+  }
+}
+
+/* ---------- 3D ---------- */
+
+function freeSpace() {
+  const space = { left: 0, right: 0, top: header.offsetHeight, bottom: ui.panel.offsetHeight };
+  if (!state.sheet) return space;
+  if (wide.matches) space.left = ui.sheet.offsetWidth;
+  else space.bottom = ui.sheet.offsetHeight;
+  return space;
+}
+
+function openLandmark(key) {
+  const here = trip.days[state.day].stops.findIndex((s) => s.key === key);
+  if (here >= 0)
+    return go({ stop: state.stop !== null && trip.days[state.day].stops[state.stop].key === key ? state.stop : here, sheet: true });
+  const day = trip.days.findIndex((d) => d.stops.some((s) => s.key === key));
+  go({ day, stop: trip.days[day].stops.findIndex((s) => s.key === key), sheet: true });
+}
+
+function listenToTouch() {
+  const fingers = new Map();
+  let moved = 0;
+  let multi = false;
+  const spread = () => {
+    const [a, b] = [...fingers.values()];
+    return { d: Math.hypot(a.x - b.x, a.y - b.y), x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+  };
+  ui.scene.addEventListener('pointerdown', (e) => {
+    ui.scene.setPointerCapture(e.pointerId);
+    if (!fingers.size) [moved, multi] = [0, false];
+    fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (fingers.size > 1) multi = true;
+  });
+  ui.scene.addEventListener('pointermove', (e) => {
+    const f = fingers.get(e.pointerId);
+    if (!f) return;
+    const [dx, dy] = [e.clientX - f.x, e.clientY - f.y];
+    if (fingers.size === 2) {
+      const before = spread();
+      Object.assign(f, { x: e.clientX, y: e.clientY });
+      const after = spread();
+      if (before.d && after.d) scene.zoom(before.d / after.d);
+      scene.isOverview ? scene.pan(after.x - before.x, after.y - before.y) : scene.rotate(after.x - before.x, after.y - before.y);
+      return;
+    }
+    moved += Math.hypot(dx, dy);
+    Object.assign(f, { x: e.clientX, y: e.clientY });
+    if (moved < 6 || fingers.size > 2) return;
+    scene.isOverview && e.buttons !== 2 ? scene.pan(dx, dy) : scene.rotate(dx, dy);
+  });
+  const lift = (e) => {
+    if (!fingers.delete(e.pointerId) || e.type === 'pointercancel' || multi || moved >= 6) return;
+    const key = scene.pick(e.clientX, e.clientY);
+    if (key) openLandmark(key);
+    else closeSheet();
+  };
+  ui.scene.addEventListener('pointerup', lift);
+  ui.scene.addEventListener('pointercancel', lift);
+  ui.scene.addEventListener('contextmenu', (e) => e.preventDefault());
+  ui.scene.addEventListener(
+    'wheel',
+    (e) => {
+      e.preventDefault();
+      scene.zoom(Math.exp(e.deltaY * 0.001));
+    },
+    { passive: false },
+  );
+}
+
+function start3d() {
+  scene.setFree(freeSpace());
+  scene.setDay(state.day);
+  state.stop === null ? scene.showDay(true) : scene.showStop(state.stop, true);
+  ready = true;
+  listenToTouch();
+  new ResizeObserver(() => {
+    scene.resize();
+    scene.setFree(freeSpace());
+    scene.reframe(true);
+  }).observe(ui.scene);
+  const frame = (ms) => {
+    scene.render(ms / 1000);
+    placeLabels();
+    requestAnimationFrame(frame);
+  };
+  requestAnimationFrame((ms) => {
+    frame(ms);
+    ui.cover.classList.add('gone');
+  });
+}
+
+/* ---------- begin ---------- */
+
+Object.assign(state, location.hash ? readAddress() : { day: firstVisitDay() });
+drawDays();
+drawUi();
+ui.open.onclick = () => go({ sheet: true });
+addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') closeSheet();
+});
+wide.addEventListener('change', () => drawUi());
+
+document.fonts.ready.then(async () => {
+  await new Promise((r) => setTimeout(r, 30)); // let the cover paint before the heavy work
+  try {
+    scene = new MoscowScene(ui.scene);
+  } catch (error) {
+    console.error(error);
+    document.body.classList.add('flat');
+    ui.cover.replaceChildren(el('p', {}, 'این مرورگر سه‌بعدی رو نشون نمی‌ده. برنامه و لینک‌ها پایین صفحه کار می‌کنن.'));
+    return;
+  }
+  scene.build([...new Set(trip.days[state.day].stops.map((s) => s.key))], start3d);
+});

@@ -1,0 +1,83 @@
+// Contents of the details sheet for a stop and for a whole day.
+import trip from './trip.json';
+import { clock, digits, duration, el, KINDS } from './text.js';
+
+const LINES = Object.fromEntries(trip.lines.map((l) => [l.id, l]));
+const ROUTE_TYPE = { metro: 'mt', walk: 'pd', car: 'auto' };
+const MODE = { metro: 'مترو', walk: 'پیاده', car: 'ماشین' };
+
+const yandexPlace = (ru) => 'https://yandex.com/maps/?text=' + encodeURIComponent('Москва, ' + ru);
+const yandexRoute = (from, to) => `https://yandex.com/maps/?rtext=${from.at}~${to.at}&rtt=${ROUTE_TYPE[to.leg.mode]}`;
+const link = (href, text, main) => el('a', { href, target: '_blank', rel: 'noopener', class: main ? 'main' : 'second' }, text);
+const russian = (text) => el('bdi', { lang: 'ru', dir: 'ltr' }, text);
+
+function facts(rows) {
+  return el(
+    'dl',
+    {},
+    rows.filter(([, value]) => value).map(([label, value]) => el('div', {}, [el('dt', {}, label), el('dd', {}, value)])),
+  );
+}
+
+function copyName(ru) {
+  const button = el('button', { class: 'second' }, 'کپی اسم روسی');
+  button.onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(ru);
+      button.textContent = 'کپی شد';
+    } catch {
+      button.textContent = 'کپی نشد، روی اسم نگه دار';
+    }
+  };
+  return button;
+}
+
+function journey(leg) {
+  const rides = leg.rides.map((r) =>
+    el('li', { style: `--line:${LINES[r.line].color}` }, [
+      `${LINES[r.line].name}، ${digits(r.stations)} ایستگاه`,
+      el('span', {}, [russian(r.from), ' تا ', russian(r.to)]),
+    ]),
+  );
+  return el('section', {}, [
+    el('h3', {}, 'از جای قبلی تا اینجا'),
+    el('p', {}, `${MODE[leg.mode]}، حدود ${duration(leg.minutes)}، ${digits(leg.km)} کیلومتر`),
+    rides.length ? el('ol', { class: 'rides' }, rides) : '',
+  ]);
+}
+
+export function stopDetails(day, index) {
+  const stop = day.stops[index];
+  return [
+    facts([
+      ['ساعت', clock(stop)],
+      ['مدت', stop.to && duration(stop.to - stop.from)],
+      ['هزینه برای هر نفر', stop.price],
+      ['نوع', KINDS[stop.kind].name],
+    ]),
+    stop.note ? el('p', { class: 'note' }, stop.note) : '',
+    el('p', { class: 'ru' }, russian(stop.ru)),
+    el('div', { class: 'links' }, [
+      link(yandexPlace(stop.ru), 'نقشه‌ی یاندکس', true),
+      stop.leg ? link(yandexRoute(day.stops[index - 1], stop), 'مسیر از جای قبلی') : '',
+      stop.site ? link(stop.site, 'سایت رسمی') : '',
+      copyName(stop.ru),
+    ]),
+    stop.leg ? journey(stop.leg) : '',
+  ];
+}
+
+export function dayDetails(day) {
+  return [
+    el('p', { class: 'date' }, `${day.date}، ${day.gregorian}`),
+    el('p', { class: 'note' }, day.tip),
+    ...day.extras.map((x) =>
+      el('section', {}, [
+        el('h3', {}, `جای اضافه: ${x.name}`),
+        el('p', {}, x.note),
+        el('p', { class: 'ru' }, russian(x.ru)),
+        el('div', { class: 'links' }, link(yandexPlace(x.ru), 'نقشه‌ی یاندکس')),
+      ]),
+    ),
+  ];
+}
