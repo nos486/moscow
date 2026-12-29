@@ -564,3 +564,39 @@ section > .links {
   white-space: normal;
   text-align: center;
 }
+
+/* how to see a place */
+.guide .what {
+  font-weight: 600;
+}
+.guide h4 {
+  margin: 14px 0 2px;
+  color: var(--red);
+  font-size: 15px;
+}
+.guide ol,
+.guide ul {
+  margin: 0;
+  padding: 0 22px 0 0;
+}
+.guide ol {
+  list-style: persian;
+}
+.guide li {
+  margin-bottom: 8px;
+}
+.guide li::marker {
+  font-weight: 700;
+}
+.guide .station b,
+.guide .station span {
+  display: block;
+}
+.spot {
+  display: block;
+  width: fit-content;
+  padding: 5px 0;
+  color: #3a4190;
+  font-size: 14px;
+  text-underline-offset: 3px;
+}

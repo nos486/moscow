@@ -1,4 +1,5 @@
 // Contents of the details sheet for a stop and for a whole day.
+import guides from './guide.json';
 import history from './history.json';
 import { photo } from './photo.js';
 import trip, { originOf } from './plan.js';
@@ -31,6 +32,37 @@ function fromRedSquare([lat, lon]) {
   const km = Math.hypot((lat - y) * 111.2, (lon - x) * 111.2 * Math.cos((y * Math.PI) / 180));
   if (km < 0.4) return '';
   return `فاصله‌ی مستقیم تا میدان سرخ حدود ${digits(km < 10 ? Math.round(km * 2) / 2 : Math.round(km))} کیلومتره.`;
+}
+
+// How to spend the time there: where to get off, where to start, what to see in which order, where to sit down.
+function visit(stop) {
+  const guide = guides[stop.guide ?? stop.key];
+  if (!guide) return '';
+  const place = (ru) => (ru ? el('a', { class: 'spot', href: yandexPlace(ru), target: '_blank', rel: 'noopener' }, russian(ru)) : '');
+  const part = (title, ...content) => [el('h4', {}, title), ...content];
+  const text = (title, value) => (value ? part(title, el('p', {}, value)) : []);
+  const items = (tag, rows) =>
+    el(
+      tag,
+      {},
+      rows.map(([line, ru]) => el('li', {}, [line, place(ru)])),
+    );
+  return el('section', { class: 'guide' }, [
+    el('h3', {}, 'چطوری ببینمش'),
+    el('p', { class: 'what' }, guide.what),
+    ...(guide.metro
+      ? part(
+          'مترو',
+          ...guide.metro.map(([station, how]) => el('p', { class: 'station' }, [el('b', {}, russian(station)), el('span', {}, how)])),
+        )
+      : []),
+    ...text('از کجا شروع کنم', guide.start),
+    ...part('به ترتیب', items('ol', guide.steps)),
+    ...text('داخلش برو', guide.inside),
+    ...text('فقط از بیرون', guide.outside),
+    ...(guide.food ? part('کافه و غذا', items('ul', guide.food)) : []),
+    ...text('حواست باشه', guide.tip),
+  ]);
 }
 
 function past(story) {
@@ -113,6 +145,7 @@ export function stopDetails(day, index) {
       ['نوع', KINDS[stop.kind].name + (stop.optional ? '، اختیاری' : '')],
     ]),
     stop.note ? el('p', { class: 'note' }, stop.note) : '',
+    visit(stop),
     el('section', {}, [
       el('h3', {}, 'کجاست'),
       el('p', {}, `${story.where} ${fromRedSquare(stop.at)}`),
