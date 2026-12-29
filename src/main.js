@@ -4,33 +4,38 @@ import trip, { choose, remember } from './plan.js';
 import { dayDetails, stopDetails } from './details.js';
 import { clock, digits, el, KINDS, stopNumbers } from './text.js';
 import { MoscowScene } from './scene.js';
+import { chapters, storyPage } from './story.js';
 
 const $ = (id) => document.getElementById(id);
 const ui = Object.fromEntries(
-  ['scene', 'labels', 'days', 'panel', 'when', 'name', 'open', 'choice', 'stops', 'sheet', 'cover'].map((id) => [id, $(id)]),
+  ['scene', 'labels', 'days', 'panel', 'when', 'name', 'open', 'choice', 'stops', 'sheet', 'cover', 'story'].map((id) => [id, $(id)]),
 );
 const header = document.querySelector('header');
 const wide = matchMedia('(min-width: 900px), (max-height: 480px)'); // details sit beside the scene, not below it
 
-const state = { day: 0, stop: null, sheet: false };
+const state = { day: 0, stop: null, sheet: false, story: null }; // story: null when closed, 0 from the top, or a chapter counted from 1
 let scene = null;
 let ready = false;
 let shownOption = null;
 
-/* ---------- address: #/day/stop/info, both counted from 1; a day with options adds its letter, as in #/3b ---------- */
+/* ---------- address: #/day/stop/info, both counted from 1; a day with options adds its letter, as in #/3b; #/history/chapter is the history ---------- */
 
-const address = ({ day, stop, sheet }) =>
+const address = ({ day, stop, sheet, story }) =>
   '#/' +
-  [day + 1 + (trip.days[day].option?.id ?? ''), stop === null ? (sheet ? 0 : null) : stop + 1, sheet ? 'info' : null]
+  (story !== null
+    ? ['history', story || null]
+    : [day + 1 + (trip.days[day].option?.id ?? ''), stop === null ? (sheet ? 0 : null) : stop + 1, sheet ? 'info' : null]
+  )
     .filter((x) => x !== null)
     .join('/');
 
 function readAddress() {
   const [day, stop, info] = location.hash.replace(/^#\/?/, '').split('/');
+  if (day === 'history') return { sheet: false, story: chapters[stop - 1] ? Number(stop) : 0 };
   const [, number, option] = day.match(/^(\d+)([a-z]?)$/) ?? [];
   const d = trip.days[number - 1] ? number - 1 : 0;
   if (option && trip.days[d].options) choose(trip.days[d], option);
-  return { day: d, stop: trip.days[d].stops[stop - 1] ? stop - 1 : null, sheet: info === 'info' };
+  return { day: d, stop: trip.days[d].stops[stop - 1] ? stop - 1 : null, sheet: info === 'info', story: null };
 }
 
 function firstVisitDay() {
@@ -47,12 +52,13 @@ function go(next, { fromHistory = false, stay = false } = {}) {
   Object.assign(state, next);
   shownOption = trip.days[state.day].option;
   const redrawn = state.day !== before.day || shownOption !== before.option;
-  const opened = state.sheet && !before.sheet;
+  const opened = (state.sheet && !before.sheet) || (state.story !== null && before.story === null);
   if (!fromHistory) {
-    if (opened) history.pushState({ sheet: true }, '', address(state));
+    if (opened) history.pushState({ sheet: state.sheet, story: state.story !== null }, '', address(state));
     else history.replaceState(history.state, '', address(state));
   }
   drawUi();
+  drawStory(before.story);
   if (!ready) return;
   scene.setFree(freeSpace());
   if (redrawn) scene.setDay(state.day);
@@ -82,7 +88,44 @@ function closeSheet() {
 }
 
 // Leaving the details keeps the place that was being read, even after stepping on from the first one.
-addEventListener('popstate', () => (state.sheet ? go({ sheet: false }) : go(readAddress(), { fromHistory: true })));
+addEventListener('popstate', () => {
+  const next = readAddress();
+  if (state.sheet && next.story === null) go({ sheet: false });
+  else go(next, { fromHistory: true });
+});
+
+/* ---------- the history of Russia ---------- */
+
+let readTo = 0; // where the reader was, for coming back from a place
+
+const openChapter = (index) => go({ sheet: false, story: index + 1 });
+
+function closeStory() {
+  if (history.state?.story) history.back();
+  else go({ story: null });
+}
+
+function drawStory(before) {
+  if (state.story === null) {
+    if (ui.story.open) ui.story.close();
+    return;
+  }
+  if (!ui.story.children.length) {
+    const openPlace = (key) => {
+      state.story = null;
+      openLandmark(key);
+    };
+    ui.story.append(...storyPage({ openPlace, openChapter, close: closeStory }));
+    ui.story.querySelector('.body').onscroll = (e) => ui.story.open && (readTo = e.target.scrollTop);
+  }
+  const body = ui.story.querySelector('.body');
+  const back = readTo;
+  if (!ui.story.open) ui.story.showModal();
+  const heading = state.story ? ui.story.querySelector(`#story-${chapters[state.story - 1].id} h3`) : null;
+  if (before !== null || !heading) body.scrollTop = back;
+  if (heading && before !== state.story) heading.scrollIntoView({ block: 'start' });
+  (heading ?? $('story-title')).focus({ preventScroll: true });
+}
 
 /* ---------- panels ---------- */
 
@@ -170,7 +213,7 @@ function drawSheet(day, numbers) {
       stop === null ? 'اولین جا' : 'بعدی',
     ),
   ]);
-  const body = stop === null ? dayDetails(day, pickOption) : stopDetails(day, stop);
+  const body = stop === null ? dayDetails(day, pickOption) : stopDetails(day, stop, openChapter);
   const title = el('h2', { id: 'sheet-title', tabindex: '-1' }, stop === null ? day.title : day.stops[stop].name);
   const close = el('button', { class: 'close', 'aria-label': 'بستن', onclick: closeSheet }, '×');
   ui.sheet.replaceChildren(
@@ -372,8 +415,10 @@ function start3d() {
     scene.reframe(true);
   }).observe(ui.scene);
   const frame = (ms) => {
-    scene.render(ms / 1000);
-    placeLabels();
+    if (state.story === null) {
+      scene.render(ms / 1000);
+      placeLabels();
+    }
     requestAnimationFrame(frame);
   };
   requestAnimationFrame((ms) => {
@@ -384,11 +429,17 @@ function start3d() {
 
 /* ---------- begin ---------- */
 
-Object.assign(state, location.hash ? readAddress() : { day: firstVisitDay() });
+Object.assign(state, { day: firstVisitDay() }, location.hash ? readAddress() : {});
 shownOption = trip.days[state.day].option;
 drawDays();
 drawUi();
+drawStory(null);
 ui.open.onclick = () => go({ sheet: true });
+$('open-story').onclick = () => go({ sheet: false, story: 0 });
+ui.story.addEventListener('cancel', (e) => {
+  e.preventDefault();
+  closeStory();
+});
 addEventListener('keydown', (e) => {
   if (e.key === 'Escape') closeSheet();
 });

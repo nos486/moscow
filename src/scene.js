@@ -405,6 +405,12 @@ export class MoscowScene {
     };
   }
 
+  // A visitor may jump to a place before its turn to be built has come.
+  #mark(key) {
+    if (!this.marks.has(key)) this.#buildMark(key);
+    return this.marks.get(key);
+  }
+
   // Builds the landmarks one by one so the page stays responsive; `first` keys come first.
   async build(first, onReady) {
     const order = [...new Set([...first, ...places.keys()])];
@@ -414,7 +420,7 @@ export class MoscowScene {
         ready = true;
         onReady();
       }
-      this.#buildMark(key);
+      this.#mark(key);
       this.renderer.shadowMap.needsUpdate = true;
       await new Promise((r) => setTimeout(r));
     }
@@ -472,7 +478,7 @@ export class MoscowScene {
 
   #stopView(index) {
     const stop = trip.days[this.day].stops[index];
-    const { mark } = this.marks.get(stop.key);
+    const { mark } = this.#mark(stop.key);
     const [x, z] = places.get(stop.key);
     const d = this.#distanceFor(mark.d * 0.41, mark.d * 0.32);
     return { x, z, h: mark.h, d, az: mark.az, el: mark.el || 0.36, minute: stop.from, ...this.#offsets() };
@@ -499,7 +505,7 @@ export class MoscowScene {
   showStop(index, quick) {
     const before = this.stop;
     this.stop = index;
-    const entry = this.marks.get(trip.days[this.day].stops[index].key);
+    const entry = this.#mark(trip.days[this.day].stops[index].key);
     const to = this.#stopView(index);
     const far = Math.hypot(to.x - this.view.x, to.z - this.view.z);
     entry.focusedAt = this.now + (far > 5 ? 1.1 : 0);

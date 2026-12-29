@@ -2,6 +2,7 @@
 import guides from './guide.json';
 import history from './history.json';
 import { photo } from './photo.js';
+import { chaptersOf } from './story.js';
 import trip, { originOf } from './plan.js';
 import { clock, digits, duration, el, KINDS } from './text.js';
 
@@ -132,7 +133,23 @@ function journey(previous, stop, skipped) {
   ]);
 }
 
-export function stopDetails(day, index) {
+// The place's part in the history of the country, each leading to its chapter.
+function ties(stop, openChapter) {
+  const found = chaptersOf(stop.key);
+  if (!found.length) return '';
+  return el('section', {}, [
+    el('h3', {}, 'ربطش به تاریخ روسیه'),
+    el(
+      'ul',
+      { class: 'ties' },
+      found.map((c) =>
+        el('li', {}, [el('button', { onclick: () => openChapter(c.index) }, `${c.title} (${c.years})`), el('span', {}, c.why)]),
+      ),
+    ),
+  ]);
+}
+
+export function stopDetails(day, index, openChapter) {
   const stop = day.stops[index];
   const story = history[stop.key];
   const origin = originOf(day.stops, index);
@@ -157,6 +174,7 @@ export function stopDetails(day, index) {
       ]),
     ]),
     stop.leg ? journey(day.stops[origin], stop, origin < index - 1 ? day.stops[index - 1] : null) : '',
+    ties(stop, openChapter),
     ...past(story),
   ];
 }

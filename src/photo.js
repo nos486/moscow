@@ -84,7 +84,7 @@ function lookUp(stop, story) {
 
 export function photo(stop, story) {
   const name = story.photo ?? story.about ?? stop.name;
-  const image = el('img', { alt: name });
+  const image = el('img', { alt: name, loading: 'lazy' });
   const credit = el('a', { target: '_blank', rel: 'noopener' }, 'عکس داره میاد…');
   const figure = el('figure', { class: 'photo' }, [image, el('figcaption', {}, [name, credit])]);
   image.onerror = () => figure.remove();
