@@ -87,7 +87,7 @@ function drawUi() {
 
   ui.when.textContent = stop ? clock(stop) : `${day.date}، ${day.gregorian}`;
   ui.name.textContent = stop ? stop.name : day.title;
-  ui.open.textContent = stop ? 'مشخصات و لینک' : 'نکته‌های روز';
+  ui.open.textContent = stop ? 'مشخصات و تاریخچه' : 'نکته‌های روز';
 
   if (ui.stops.dataset.day !== String(state.day)) {
     ui.stops.dataset.day = state.day;

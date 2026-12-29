@@ -272,6 +272,45 @@ h1 {
 .body > * + * {
   margin-top: 14px;
 }
+.photo {
+  overflow: hidden;
+  border-radius: 12px;
+  background: #e4e7f6;
+}
+.photo img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 3 / 2;
+  object-fit: cover;
+  color: transparent;
+}
+.photo figcaption {
+  padding: 6px 12px 8px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.photo a {
+  display: block;
+  color: var(--mute);
+  overflow-wrap: anywhere;
+}
+.story p + p,
+.story li + li {
+  margin-top: 10px;
+}
+.story .built {
+  color: var(--red);
+  font-weight: 700;
+}
+.story ul {
+  padding: 0 18px 0 0;
+}
+.more {
+  display: inline-block;
+  padding: 10px 0;
+  color: var(--red);
+  font-weight: 700;
+}
 dl {
   display: grid;
   grid-template-columns: 1fr 1fr;

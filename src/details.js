@@ -1,9 +1,12 @@
 // Contents of the details sheet for a stop and for a whole day.
+import history from './history.json';
+import { photo } from './photo.js';
 import trip from './trip.json';
 import { clock, digits, duration, el, KINDS } from './text.js';
 
 const LINES = Object.fromEntries(trip.lines.map((l) => [l.id, l]));
 const ROUTE_TYPE = { metro: 'mt', walk: 'pd', car: 'auto' };
+const RED_SQUARE = trip.days.flatMap((d) => d.stops).find((s) => s.key === 'redsq').at;
 const MODE = { metro: 'مترو', walk: 'پیاده', car: 'ماشین' };
 
 const yandexPlace = (ru) => 'https://yandex.com/maps/?text=' + encodeURIComponent('Москва, ' + ru);
@@ -17,6 +20,39 @@ function facts(rows) {
     {},
     rows.filter(([, value]) => value).map(([label, value]) => el('div', {}, [el('dt', {}, label), el('dd', {}, value)])),
   );
+}
+
+// Straight-line distance, good enough to tell "around the corner" from "across the city".
+function fromRedSquare([lat, lon]) {
+  const [y, x] = RED_SQUARE;
+  const km = Math.hypot((lat - y) * 111.2, (lon - x) * 111.2 * Math.cos((y * Math.PI) / 180));
+  if (km < 0.4) return '';
+  return `فاصله‌ی مستقیم تا میدان سرخ حدود ${digits(km < 10 ? Math.round(km * 2) / 2 : Math.round(km))} کیلومتره.`;
+}
+
+function past(story) {
+  return [
+    el('section', { class: 'story' }, [
+      el('h3', {}, 'تاریخچه'),
+      el('p', { class: 'built' }, `ساخت: ${story.built}`),
+      ...story.history.map((text) => el('p', {}, text)),
+    ]),
+    el('section', { class: 'story' }, [
+      el('h3', {}, 'جالبه بدونی'),
+      el(
+        'ul',
+        {},
+        story.curious.map((text) => el('li', {}, text)),
+      ),
+      story.wiki
+        ? el(
+            'a',
+            { class: 'more', href: 'https://en.wikipedia.org/wiki/' + encodeURIComponent(story.wiki), target: '_blank', rel: 'noopener' },
+            'بیشتر توی ویکی‌پدیا (انگلیسی)',
+          )
+        : '',
+    ]),
+  ];
 }
 
 function copyName(ru) {
@@ -48,7 +84,9 @@ function journey(leg) {
 
 export function stopDetails(day, index) {
   const stop = day.stops[index];
+  const story = history[stop.key];
   return [
+    photo(stop, story),
     facts([
       ['ساعت', clock(stop)],
       ['مدت', stop.to && duration(stop.to - stop.from)],
@@ -56,13 +94,18 @@ export function stopDetails(day, index) {
       ['نوع', KINDS[stop.kind].name],
     ]),
     stop.note ? el('p', { class: 'note' }, stop.note) : '',
-    el('p', { class: 'ru' }, russian(stop.ru)),
-    el('div', { class: 'links' }, [
-      link(yandexPlace(stop.ru), 'نقشه‌ی یاندکس', true),
-      stop.leg ? link(yandexRoute(day.stops[index - 1], stop), 'مسیر از جای قبلی') : '',
-      stop.site ? link(stop.site, 'سایت رسمی') : '',
-      copyName(stop.ru),
+    el('section', {}, [
+      el('h3', {}, 'کجاست'),
+      el('p', {}, `${story.where} ${fromRedSquare(stop.at)}`),
+      el('p', { class: 'ru' }, russian(stop.ru)),
+      el('div', { class: 'links' }, [
+        link(yandexPlace(stop.ru), 'نقشه‌ی یاندکس', true),
+        stop.leg ? link(yandexRoute(day.stops[index - 1], stop), 'مسیر از جای قبلی') : '',
+        stop.site ? link(stop.site, 'سایت رسمی') : '',
+        copyName(stop.ru),
+      ]),
     ]),
+    ...past(story),
     stop.leg ? journey(stop.leg) : '',
   ];
 }
