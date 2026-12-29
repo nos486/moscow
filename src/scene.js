@@ -1,6 +1,6 @@
 import * as T from 'three';
 import { B, MARKS, plane, addSteam, steam, rng } from './marks.js';
-import { places, river, lines, legSegments, distanceToPath } from './layout.js';
+import { METRES, places, river, canal, lines, legSegments, distanceToPath } from './layout.js';
 import { lightAt } from './light.js';
 import trip from './trip.json';
 
@@ -8,6 +8,12 @@ const FOV = 40;
 const TAN = Math.tan((FOV / 2) * (Math.PI / 180));
 const OVERVIEW_FROM = 150; // camera distance where the map view begins
 const OVERVIEW_MINUTE = 800; // full daylight, so the map reads clearly
+const FARTHEST = 14000;
+const CITY = 1950; // radius of the built-up area; beyond it only woods
+const DETAIL = 78; // small houses stand this close to a landmark, whole blocks further out
+const FOOTPRINT = 11; // half the width of a typical landmark model
+// Who stays when landmarks grow on the map and there is no room for all of them.
+const FAMOUS = ['basil', 'redsq', 'cathedrals', 'saviour', 'bolshoi', 'vdnkh', 'cosmos', 'ferris', 'city', 'novodevichy', 'cable'];
 const HOUSES = ['#e8cfae', '#dca894', '#ecdcb8', '#b7cbd0', '#d8b9b4', '#cfd4dd', '#e2c08c', '#c7b3a2'];
 
 const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
@@ -111,7 +117,7 @@ function ribbon(points, color, { offset = 0, dash = 0, order = 2 } = {}) {
       to: { value: 1e9 },
     },
     vertexShader: `attribute float along,side;attribute vec2 normal2;varying float vL;varying float vs;uniform float width,offset;
-      void main(){vL=along+offset;vs=side;vec3 p=position;p.xz+=normal2*side*width;p.y+=width*.12;gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);}`,
+      void main(){vL=along+offset;vs=side;vec3 p=position;p.xz+=normal2*side*width;p.y+=width*.12+max(0.,width-3.)*.7;gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);}`,
     fragmentShader: `varying float vL;varying float vs;uniform vec3 color;uniform float opacity,dash,width,from,to;
       void main(){if(vL<from||vL>to)discard;if(dash>0.&&fract(vL/(width*dash))>.55)discard;float e=abs(vs);
       gl_FragColor=vec4(mix(vec3(1.),color,smoothstep(.98,.72,e)),opacity*smoothstep(1.,.8,e));
@@ -167,7 +173,7 @@ export class MoscowScene {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = T.PCFShadowMap;
     this.renderer.shadowMap.autoUpdate = false;
-    this.camera = new T.PerspectiveCamera(FOV, 1, 1, 9000);
+    this.camera = new T.PerspectiveCamera(FOV, 1, 1, 60000);
     this.scene = new T.Scene();
     this.scene.fog = new T.Fog('#fff', 100, 900);
 
@@ -196,7 +202,7 @@ export class MoscowScene {
   #ground() {
     const { scene } = this;
     this.sky = new T.Mesh(
-      new T.SphereGeometry(8000, 24, 16),
+      new T.SphereGeometry(50000, 24, 16),
       new T.ShaderMaterial({
         side: T.BackSide,
         depthWrite: false,
@@ -215,14 +221,16 @@ export class MoscowScene {
     this.sun.shadow.normalBias = 0.12;
     this.lantern = new T.PointLight('#ffb765', 0, 70, 1.4);
     const snowfield = new T.Mesh(
-      new T.PlaneGeometry(20000, 20000).rotateX(-Math.PI / 2),
+      new T.PlaneGeometry(90000, 90000).rotateX(-Math.PI / 2),
       new T.MeshLambertMaterial({ color: '#e9eefb', polygonOffset: true, polygonOffsetFactor: 4, polygonOffsetUnits: 16 }),
     );
     snowfield.receiveShadow = true;
     snowfield.position.y = -0.02;
     const bank = smooth(river);
     scene.add(this.sky, this.hemi, this.sun, this.sun.target, this.lantern, snowfield);
-    scene.add(groundStrip(bank, 7.2, '#e2e6f0', 0.02, 2), groundStrip(bank, 6, '#7fb0cf', 0.08, 0));
+    scene.add(groundStrip(bank, 13, '#e2e6f0', 0.02, 2), groundStrip(bank, 11.5, '#7fb0cf', 0.08, 0));
+    const ditch = smooth(canal);
+    scene.add(groundStrip(ditch, 5, '#e2e6f0', 0.02, 2), groundStrip(ditch, 4, '#7fb0cf', 0.08, 0));
     this.metro = lines.map((l) => ribbon(l.points, l.color, { order: 1 }));
     scene.add(...this.metro);
 
@@ -239,19 +247,44 @@ export class MoscowScene {
     const spots = [...places.values()];
     const roads = trip.days.flatMap((day) => day.stops.slice(1).map((s, i) => legSegments(day.stops[i], s).flatMap((q) => q.points)));
     const R = rng(1180);
+    const nearest = (x, z) => Math.min(...spots.map((s) => Math.hypot(x - s[0], z - s[1])));
+    const open = (x, z, half) =>
+      distanceToPath(x, z, river) > 14 + half &&
+      distanceToPath(x, z, canal) > 5 + half &&
+      roads.every((p) => distanceToPath(x, z, p) > 2 + half);
+    const jitter = (size) => (R() - 0.5) * size;
+    const color = () => HOUSES[(R() * HOUSES.length) | 0];
+    const houses = [];
     const blocks = [];
     const firs = [];
+
+    const cells = new Map();
     const CELL = 8.2;
-    for (let gx = -300; gx <= 300; gx += CELL)
-      for (let gz = -300; gz <= 300; gz += CELL) {
-        const x = gx + (R() - 0.5) * 1.8;
-        const z = gz + (R() - 0.5) * 1.8;
-        const r = Math.hypot(x, z);
-        if (r > 300 || R() > (r < 150 ? 0.92 : r < 215 ? 0.75 : 0.16)) continue;
-        const near = Math.min(...spots.map((s) => Math.hypot(x - s[0], z - s[1])));
-        if (near < 19.5 || distanceToPath(x, z, river) < 11.5 || roads.some((p) => distanceToPath(x, z, p) < 4.6)) continue;
-        if (r > 215 || R() < 0.08) firs.push([x, z, (r > 215 ? 2.4 : 1.2) + R() * 1.4]);
-        else blocks.push([x, z, 3.6 + R() * 2.8, (1.6 + R() * R() * 5) * (near < 32 ? 0.62 : 1), 3.6 + R() * 2.8, HOUSES[(R() * 8) | 0]]);
+    const reach = Math.ceil(DETAIL / CELL);
+    for (const [sx, sz] of spots)
+      for (let i = -reach; i <= reach; i++)
+        for (let j = -reach; j <= reach; j++) {
+          const [gx, gz] = [Math.round(sx / CELL) + i, Math.round(sz / CELL) + j];
+          cells.set(`${gx},${gz}`, [gx * CELL, gz * CELL]);
+        }
+    for (const [gx, gz] of cells.values()) {
+      const [x, z] = [gx + jitter(1.8), gz + jitter(1.8)];
+      const near = nearest(x, z);
+      if (near > DETAIL || near < 19.5 || R() > 0.92 || !open(x, z, 2.8)) continue;
+      if (R() < 0.08 || Math.hypot(x, z) > CITY) firs.push([x, z, 1.2 + R() * 1.4]);
+      else houses.push([x, z, 3.6 + R() * 2.8, (1.6 + R() * R() * 5) * (near < 32 ? 0.62 : 1), 3.6 + R() * 2.8, color()]);
+    }
+
+    const BLOCK = 24;
+    const edge = CITY + 500;
+    for (let gx = -edge; gx <= edge; gx += BLOCK)
+      for (let gz = -edge; gz <= edge; gz += BLOCK) {
+        const r = Math.hypot(gx, gz);
+        if (r > edge || R() > (r > CITY ? 0.3 : mix(0.95, 0.7, r / CITY))) continue;
+        const [x, z] = [gx + jitter(4), gz + jitter(4)];
+        if (nearest(x, z) < DETAIL + 9 || !open(x, z, 9)) continue;
+        if (r > CITY || R() < 0.06) for (let i = 0; i < 3; i++) firs.push([x + jitter(18), z + jitter(18), 2.4 + R() * 2.4]);
+        else blocks.push([x, z, 12 + R() * 7, 2.4 + R() * R() * 7, 12 + R() * 7, color()]);
       }
 
     const walls = new T.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
@@ -259,26 +292,43 @@ export class MoscowScene {
     for (let i = 0; i < uv.count; i++)
       normal.getY(i) ? uv.setXY(i, 0.01, 0.99) : uv.setXY(i, uv.getX(i) * 0.5 + 0.25, uv.getY(i) * 0.37 + 0.37);
     this.houseMaterial = new T.MeshLambertMaterial({ emissiveMap: windowTexture(), emissive: '#ffffff' });
-    const houses = new T.InstancedMesh(walls, this.houseMaterial, blocks.length);
-    const roofs = new T.InstancedMesh(new T.BoxGeometry(1, 1, 1), new T.MeshLambertMaterial({ color: '#f1f5ff' }), blocks.length);
+    // Snow on every roof, whatever the colour of the walls.
+    this.houseMaterial.onBeforeCompile = (shader) => {
+      shader.vertexShader = shader.vertexShader.replace(
+        '#include <color_vertex>',
+        '#include <color_vertex>\nvColor.rgb = mix(vColor.rgb, vec3(.89, .92, 1.), step(.5, normal.y));',
+      );
+    };
     const fir = new B().cone(0, 0.2, 0, 0.9, 1.9, '#2a6b52', { s: 7 }).cone(0, 1.1, 0, 0.66, 1.5, '#e9f0fa', { s: 7 }).build(M)
       .children[0].geometry;
-    const forest = new T.InstancedMesh(fir, M.lit, firs.length);
+    const wide = walls.clone();
+    for (let i = 0; i < uv.count; i++) if (!normal.getY(i)) wide.attributes.uv.setXY(i, (uv.getX(i) - 0.25) * 2, uv.getY(i));
+
     const m4 = new T.Matrix4();
+    const tint = new T.Color();
     const straight = new T.Quaternion();
-    const color = new T.Color();
-    const place = (mesh, i, x, y, z, w, h, d) => mesh.setMatrixAt(i, m4.compose(new T.Vector3(x, y, z), straight, new T.Vector3(w, h, d)));
-    blocks.forEach(([x, z, w, h, d, c], i) => {
-      place(houses, i, x, 0, z, w, h, d);
-      houses.setColorAt(i, color.set(c));
-      place(roofs, i, x, h + 0.12, z, w + 0.25, 0.28, d + 0.25);
-    });
-    firs.forEach(([x, z, s], i) => place(forest, i, x, 0, z, s, s, s));
-    for (const mesh of [houses, roofs, forest]) {
+    const instances = (geometry, material, items) => {
+      const mesh = new T.InstancedMesh(geometry, material, items.length);
+      items.forEach(([x, z, w, h = w, d = w, c], i) => {
+        mesh.setMatrixAt(i, m4.compose(new T.Vector3(x, 0, z), straight, new T.Vector3(w, h, d)));
+        if (c) mesh.setColorAt(i, tint.set(c));
+      });
       mesh.castShadow = mesh.receiveShadow = true;
-      mesh.frustumCulled = false;
+      mesh.computeBoundingSphere();
       this.scene.add(mesh);
-    }
+      return mesh;
+    };
+    // Split into tiles, so only the part of the city in view is drawn.
+    const tiled = (geometry, material, items) => {
+      const tiles = new Map();
+      for (const item of items) {
+        const key = `${Math.round(item[0] / 700)},${Math.round(item[1] / 700)}`;
+        tiles.has(key) ? tiles.get(key).push(item) : tiles.set(key, [item]);
+      }
+      return [...tiles.values()].map((tile) => instances(geometry, material, tile));
+    };
+    tiled(wide, this.houseMaterial, blocks);
+    this.smallThings = [...tiled(walls, this.houseMaterial, houses), ...tiled(fir, M.lit, firs)];
   }
 
   #snow() {
@@ -325,7 +375,7 @@ export class MoscowScene {
       animate = steam(i);
     }
     if (key === 'airport') animate = this.#airliner(group);
-    this.marks.set(key, { group, mark, animate, focusedAt: -1e9 });
+    this.marks.set(key, { group, mark, animate, focusedAt: -1e9, size: 1 });
   }
 
   // Lands on the first day, takes off on the last one.
@@ -422,14 +472,16 @@ export class MoscowScene {
     return { x, z, h: mark.h, d, az: mark.az, el: mark.el || 0.36, minute: stop.from, ...this.#offsets() };
   }
 
+  // The airport is 28 km out: on a full day it would shrink the city to a dot, so its label waits at the edge instead.
   #dayView() {
-    const spots = [...this.dayKeys].map((k) => places.get(k));
+    const keys = [...this.dayKeys];
+    const spots = (keys.length > 2 ? keys.filter((k) => k !== 'airport') : keys).map((k) => places.get(k));
     const xs = spots.map((s) => s[0]);
     const zs = spots.map((s) => s[1]);
     const [x0, x1, z0, z1] = [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)];
     const el = 0.92;
-    const d = this.#distanceFor(x1 - x0 + 58, (z1 - z0) * Math.sin(el) + 62) * 1.08;
-    return { x: (x0 + x1) / 2, z: (z0 + z1) / 2, h: 0, d: clamp(d, 220, 1500), az: 0, el, minute: OVERVIEW_MINUTE, ...this.#offsets() };
+    const d = this.#distanceFor((x1 - x0) * 1.22 + 40, (z1 - z0) * Math.sin(el) * 1.2 + 60);
+    return { x: (x0 + x1) / 2, z: (z0 + z1) / 2, h: 0, d: clamp(d, 220, FARTHEST), az: 0, el, minute: OVERVIEW_MINUTE, ...this.#offsets() };
   }
 
   showDay(quick) {
@@ -445,7 +497,7 @@ export class MoscowScene {
     const far = Math.hypot(to.x - this.view.x, to.z - this.view.z);
     entry.focusedAt = this.now + (far > 5 ? 1.1 : 0);
     const leg = before === index - 1 && far > 5 ? index : null;
-    this.#fly(to, quick ? 0 : far < 5 ? 0.6 : mix(1.5, 2.6, clamp(far / 350)), leg);
+    this.#fly(to, quick ? 0 : far < 5 ? 0.6 : mix(1.5, 3, clamp(far / 1500)), leg);
   }
 
   // Re-frame after a panel opened or the window changed, keeping the visitor's own angle.
@@ -504,14 +556,14 @@ export class MoscowScene {
     const k = (2 * TAN * v.d) / this.height;
     const [sin, cos] = [Math.sin(v.az), Math.cos(v.az)];
     const fwd = (dy * k) / Math.max(0.35, Math.sin(v.el));
-    v.x = clamp(v.x - dx * k * cos - fwd * sin, -260, 260);
-    v.z = clamp(v.z + dx * k * sin - fwd * cos, -260, 260);
+    v.x = clamp(v.x - dx * k * cos - fwd * sin, -3000, 2200);
+    v.z = clamp(v.z + dx * k * sin - fwd * cos, -5400, 2000);
     this.renderer.shadowMap.needsUpdate = true;
   }
 
   zoom(factor) {
     this.#touched();
-    this.view.d = clamp(this.view.d * factor, 26, 1500);
+    this.view.d = clamp(this.view.d * factor, 26, FARTHEST);
     this.renderer.shadowMap.needsUpdate = true;
   }
 
@@ -539,6 +591,31 @@ export class MoscowScene {
     const top = entry ? entry.mark.h * 1.6 * entry.group.scale.x : 8;
     const p = new T.Vector3(x, top, z).project(this.camera);
     return { x: ((p.x + 1) / 2) * this.width, y: ((1 - p.y) / 2) * this.height, visible: p.z < 1 };
+  }
+
+  // Length of a kilometre at the middle of the map, in CSS pixels.
+  get kilometre() {
+    return ((1000 / METRES) * this.height) / (2 * TAN * this.view.d);
+  }
+
+  // Seen from afar the landmarks grow to stay readable. Where they would run into each other, the less famous one steps back
+  // until the visitor comes closer; none of them ever leaves its real position.
+  #sizes(d) {
+    const largest = Math.max(mix(1, 1.9, ramp(120, 330, d)), d / 320);
+    const current = this.stop === null ? null : trip.days[this.day].stops[this.stop].key;
+    const rank = (key) => (key === current ? 0 : this.dayKeys.has(key) ? 1 : 100) + (FAMOUS.indexOf(key) + 1 || 50) / 100;
+    const sizes = new Map();
+    for (const key of [...this.marks.keys()].sort((a, b) => rank(a) - rank(b))) {
+      const wanted = this.dayKeys.has(key) ? largest : mix(1, largest, 0.4);
+      const [x, z] = places.get(key);
+      let size = wanted;
+      for (const [other, taken] of sizes) {
+        const [ox, oz] = places.get(other);
+        if (taken) size = Math.min(size, Math.hypot(x - ox, z - oz) / FOOTPRINT - taken);
+      }
+      sizes.set(key, size < wanted * 0.4 ? 0 : size);
+    }
+    return sizes;
   }
 
   /* ----- drawing ----- */
@@ -584,12 +661,14 @@ export class MoscowScene {
     this.#placeCamera(v);
     this.#drawRoute(v, flight, u);
 
-    const enlarge = mix(1, 1.9, ramp(120, 330, v.d));
+    for (const mesh of this.smallThings) mesh.visible = v.d < 3400; // smaller than a pixel from further out
+    const sizes = this.#sizes(v.d);
+    const settle = this.calm ? 1 : 1 - Math.exp(-dt * 9);
     for (const [key, entry] of this.marks) {
       const { group, animate, focusedAt } = entry;
-      const inDay = this.dayKeys.has(key);
-      group.scale.setScalar(inDay ? enlarge : mix(1, enlarge, 0.4));
-      group.visible = group.position.distanceTo(this.camera.position) < this.scene.fog.far + 20;
+      entry.size = mix(entry.size, sizes.get(key), settle);
+      group.scale.setScalar(Math.max(entry.size, 0.001));
+      group.visible = entry.size > 0.05 && group.position.distanceTo(this.camera.position) < this.scene.fog.far + 20;
       if (group.visible && animate) {
         const since = this.calm ? 1e3 : now - focusedAt;
         animate(now, group, key === 'metro' ? clamp(since / 2) : since);

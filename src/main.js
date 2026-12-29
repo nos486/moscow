@@ -142,6 +142,7 @@ function drawSheet(day, numbers) {
 /* ---------- labels over the map ---------- */
 
 let labels = [];
+const ruler = el('div', { class: 'ruler', 'aria-hidden': 'true' });
 
 function drawLabels(day, numbers) {
   const seen = new Set();
@@ -149,11 +150,44 @@ function drawLabels(day, numbers) {
   day.stops.forEach((s, i) => {
     if (seen.has(s.key)) return;
     seen.add(s.key);
+    const stem = el('u');
     const name = el('span', {}, s.key === 'hotel' ? 'هتل' : s.key === 'airport' ? 'فرودگاه' : s.name);
-    const node = el('button', { 'aria-label': s.name, onclick: () => go({ stop: i, sheet: true }) }, [badge(s, numbers[i]), name]);
-    labels.push({ key: s.key, node, name });
+    const node = el('button', { 'aria-label': s.name, onclick: () => go({ stop: i, sheet: true }) }, [stem, badge(s, numbers[i]), name]);
+    labels.push({ key: s.key, node, name, stem });
   });
-  ui.labels.replaceChildren(...labels.map((l) => l.node));
+  ui.labels.replaceChildren(ruler, ...labels.map((l) => l.node));
+}
+
+// Neighbours a street apart share a few pixels on the map: their numbers fan out, each tied to its true spot by a stem.
+function spread(points) {
+  const GAP = 31;
+  for (let round = 0; round < 30; round++) {
+    let moved = false;
+    for (let i = 0; i < points.length; i++)
+      for (let j = i + 1; j < points.length; j++) {
+        const [a, b] = [points[i], points[j]];
+        let [dx, dy] = [b.x - a.x, b.y - a.y];
+        let far = Math.hypot(dx, dy);
+        if (far >= GAP) continue;
+        if (far < 0.5) [dx, dy, far] = [Math.cos(j * 2.4), Math.sin(j * 2.4), 1];
+        const push = (GAP - Math.min(far, GAP - 0.5)) / 2 / far;
+        a.x -= dx * push;
+        a.y -= dy * push;
+        b.x += dx * push;
+        b.y += dy * push;
+        moved = true;
+      }
+    if (!moved) return;
+  }
+}
+
+function drawRuler(space) {
+  const km = [10, 5, 2, 1, 0.5, 0.2, 0.1].find((n) => n * scene.kilometre < 110) ?? 0.1;
+  const text = km < 1 ? `${digits(km * 1000)} متر` : `${digits(km)} کیلومتر`;
+  if (ruler.textContent !== text) ruler.textContent = text;
+  ruler.style.width = `${(km * scene.kilometre).toFixed(1)}px`;
+  ruler.style.left = `${space.left + 16}px`;
+  ruler.style.bottom = `${space.bottom + 4}px`;
 }
 
 // Every stop keeps its number; a name shows only where it covers neither a number nor another name.
@@ -161,12 +195,31 @@ function placeLabels() {
   const shown = scene.isOverview;
   ui.labels.hidden = !shown;
   if (!shown) return;
+  const space = scene.free;
+  drawRuler(space);
   const taken = [];
   const free = (r) => taken.every((q) => r.x1 < q.x0 || r.x0 > q.x1 || r.y1 < q.y0 || r.y0 > q.y1);
   for (const l of labels) {
-    l.point = scene.labelPoint(l.key);
+    l.true = scene.labelPoint(l.key);
+    l.point = { ...l.true };
+    if (l.key !== 'airport') continue;
+    const half = (l.width || 200) / 2 + 8;
+    l.point.x = Math.min(innerWidth - space.right - half, Math.max(space.left + half, l.point.x));
+    l.point.y = Math.min(innerHeight - space.bottom - 20, Math.max(space.top + 36, l.point.y));
+    l.away = Math.hypot(l.point.x - l.true.x, l.point.y - l.true.y) > 1;
+    const text = l.away ? 'فرودگاه، ۲۸ کیلومتر اون‌طرف‌تر' : 'فرودگاه';
+    if (l.name.textContent !== text) {
+      l.name.textContent = text;
+      l.width = l.name.offsetWidth;
+    }
+  }
+  spread(labels.map((l) => l.point));
+  for (const l of labels) {
+    const [dx, dy] = [l.true.x - l.point.x, l.true.y - l.point.y];
     l.node.style.transform = `translate(${l.point.x.toFixed(1)}px, ${l.point.y.toFixed(1)}px)`;
     l.node.hidden = !l.point.visible;
+    l.stem.style.width = l.away ? 0 : `${Math.hypot(dx, dy).toFixed(1)}px`;
+    l.stem.style.rotate = `${Math.atan2(dy, dx).toFixed(3)}rad`;
     taken.push({ x0: l.point.x - 15, x1: l.point.x + 15, y0: l.point.y - 15, y1: l.point.y + 15 });
   }
   for (const l of labels) {
