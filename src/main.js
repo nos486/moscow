@@ -35,8 +35,8 @@ function firstVisitDay() {
   );
 }
 
-// `next` holds only what changes. Opening the sheet adds a history step, so the phone's back button closes it.
-function go(next, { fromHistory = false } = {}) {
+// `next` holds only what changes; `stay` leaves the camera where it is. Opening the sheet adds a history step, so the phone's back button closes it.
+function go(next, { fromHistory = false, stay = false } = {}) {
   const before = { ...state };
   Object.assign(state, next);
   const opened = state.sheet && !before.sheet;
@@ -48,8 +48,15 @@ function go(next, { fromHistory = false } = {}) {
   if (!ready) return;
   scene.setFree(freeSpace());
   if (state.day !== before.day) scene.setDay(state.day);
+  if (stay) return;
   if (state.day !== before.day || state.stop !== before.stop) state.stop === null ? scene.showDay() : scene.showStop(state.stop);
   else if (state.sheet !== before.sheet) scene.reframe();
+}
+
+// Also the way back after wandering off over the map.
+function showWholeDay() {
+  if (state.stop === null) scene?.showDay();
+  else go({ stop: null });
 }
 
 function closeSheet() {
@@ -92,7 +99,7 @@ function drawUi() {
   if (ui.stops.dataset.day !== String(state.day)) {
     ui.stops.dataset.day = state.day;
     ui.stops.replaceChildren(
-      el('button', { onclick: () => go({ stop: null }) }, 'کل روز'),
+      el('button', { onclick: showWholeDay }, 'کل روز'),
       ...day.stops.map((s, i) => el('button', { onclick: () => go({ stop: i }) }, [badge(s, numbers[i]), s.name])),
     );
     ui.stops.scrollTo({ left: 0 });
@@ -232,6 +239,19 @@ function placeLabels() {
   }
 }
 
+// Labels let touches through, so a drag or a pinch may start on them; a tap finds its label here.
+function labelAt(x, y) {
+  if (ui.labels.hidden) return null;
+  const onName = (l) => {
+    const box = l.name.getBoundingClientRect();
+    return l.name.style.visibility !== 'hidden' && x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
+  };
+  const shown = labels.filter((l) => !l.node.hidden);
+  const far = (l) => Math.hypot(l.point.x - x, l.point.y - y);
+  const badge = shown.filter((l) => far(l) <= 22).sort((a, b) => far(a) - far(b))[0];
+  return (badge ?? shown.find(onName))?.key ?? null;
+}
+
 /* ---------- 3D ---------- */
 
 function freeSpace() {
@@ -242,12 +262,11 @@ function freeSpace() {
   return space;
 }
 
-function openLandmark(key) {
+function openLandmark(key, sheet = true) {
   const here = trip.days[state.day].stops.findIndex((s) => s.key === key);
-  if (here >= 0)
-    return go({ stop: state.stop !== null && trip.days[state.day].stops[state.stop].key === key ? state.stop : here, sheet: true });
+  if (here >= 0) return go({ stop: state.stop !== null && trip.days[state.day].stops[state.stop].key === key ? state.stop : here, sheet });
   const day = trip.days.findIndex((d) => d.stops.some((s) => s.key === key));
-  go({ day, stop: trip.days[day].stops.findIndex((s) => s.key === key), sheet: true });
+  go({ day, stop: trip.days[day].stops.findIndex((s) => s.key === key), sheet });
 }
 
 function listenToTouch() {
@@ -272,18 +291,18 @@ function listenToTouch() {
       const before = spread();
       Object.assign(f, { x: e.clientX, y: e.clientY });
       const after = spread();
-      if (before.d && after.d) scene.zoom(before.d / after.d);
-      scene.isOverview ? scene.pan(after.x - before.x, after.y - before.y) : scene.rotate(after.x - before.x, after.y - before.y);
+      if (before.d && after.d) scene.zoom(before.d / after.d, after.x, after.y);
+      scene.isFree ? scene.pan(after.x - before.x, after.y - before.y) : scene.rotate(after.x - before.x, after.y - before.y);
       return;
     }
     moved += Math.hypot(dx, dy);
     Object.assign(f, { x: e.clientX, y: e.clientY });
     if (moved < 6 || fingers.size > 2) return;
-    scene.isOverview && e.buttons !== 2 ? scene.pan(dx, dy) : scene.rotate(dx, dy);
+    scene.isFree && e.buttons !== 2 ? scene.pan(dx, dy) : scene.rotate(dx, dy);
   });
   const lift = (e) => {
     if (!fingers.delete(e.pointerId) || e.type === 'pointercancel' || multi || moved >= 6) return;
-    const key = scene.pick(e.clientX, e.clientY);
+    const key = labelAt(e.clientX, e.clientY) ?? scene.pick(e.clientX, e.clientY);
     if (key) openLandmark(key);
     else closeSheet();
   };
@@ -294,7 +313,7 @@ function listenToTouch() {
     'wheel',
     (e) => {
       e.preventDefault();
-      scene.zoom(Math.exp(e.deltaY * 0.001));
+      scene.zoom(Math.exp(e.deltaY * 0.001), e.clientX, e.clientY);
     },
     { passive: false },
   );
@@ -305,6 +324,8 @@ function start3d() {
   scene.setDay(state.day);
   state.stop === null ? scene.showDay(true) : scene.showStop(state.stop, true);
   ready = true;
+  scene.onHold = (key) => openLandmark(key, state.sheet);
+  scene.onRelease = () => go({ stop: null, sheet: false }, { stay: true });
   listenToTouch();
   new ResizeObserver(() => {
     scene.resize();

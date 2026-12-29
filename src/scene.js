@@ -6,7 +6,8 @@ import trip from './trip.json';
 
 const FOV = 40;
 const TAN = Math.tan((FOV / 2) * (Math.PI / 180));
-const OVERVIEW_FROM = 150; // camera distance where the map view begins
+const OVERVIEW_FROM = 150; // camera distance where the map view begins; closer than this the camera holds on to one place
+const RELEASE_FROM = 190; // and further than this it lets go again
 const OVERVIEW_MINUTE = 800; // full daylight, so the map reads clearly
 const FARTHEST = 14000;
 const CITY = 1950; // radius of the built-up area; beyond it only woods
@@ -181,6 +182,9 @@ export class MoscowScene {
     this.route = [];
     this.day = 0;
     this.stop = null;
+    this.wandered = false; // the visitor moved the map, so it stays where they left it
+    this.onHold = () => {}; // (key) the visitor zoomed in on a place
+    this.onRelease = () => {}; // the visitor zoomed out of it
     this.free = { left: 0, right: 0, top: 0, bottom: 0 };
     this.view = { x: 0, z: 0, h: 0, d: 700, az: -0.5, el: 0.7, ox: 0, oy: 0, minute: OVERVIEW_MINUTE };
     this.flight = null;
@@ -486,6 +490,7 @@ export class MoscowScene {
 
   showDay(quick) {
     this.stop = null;
+    this.wandered = false;
     this.#fly(this.#dayView(), quick ? 0 : 1.6);
   }
 
@@ -502,6 +507,7 @@ export class MoscowScene {
 
   // Re-frame after a panel opened or the window changed, keeping the visitor's own angle.
   reframe(quick) {
+    if (this.stop === null && this.wandered) return;
     const to = this.stop === null ? this.#dayView() : this.#stopView(this.stop);
     if (this.stop !== null && !this.flight) Object.assign(to, { az: this.view.az, el: this.view.el });
     this.#fly(to, quick ? 0 : 0.6, this.flight?.leg ?? null);
@@ -538,6 +544,53 @@ export class MoscowScene {
       this.view.minute = minute;
     }
     this.idleSince = this.now + 4;
+    if (this.stop !== null && this.view.d > this.#releaseDistance()) {
+      this.stop = null;
+      this.onRelease();
+    }
+    if (this.stop === null) this.wandered = true;
+  }
+
+  // Small windows look at a place from further away, so they let go of it later.
+  #releaseDistance() {
+    return Math.max(RELEASE_FROM, this.#stopView(this.stop).d * 1.5);
+  }
+
+  // Dragging moves the map while it is free, and turns around the place while one is held.
+  get isFree() {
+    return this.stop === null || this.view.d > this.#releaseDistance();
+  }
+
+  #groundAt(px, py) {
+    const ray = this.#ray(px, py);
+    const hit = ray.intersectPlane(new T.Plane(new T.Vector3(0, 1, 0), 0), new T.Vector3());
+    return hit && hit.distanceTo(this.camera.position) < this.view.d * 3 ? [hit.x, hit.z] : [this.view.x, this.view.z];
+  }
+
+  #ray(px, py) {
+    const caster = new T.Raycaster();
+    caster.setFromCamera(new T.Vector2((px / this.width) * 2 - 1, 1 - (py / this.height) * 2), this.camera);
+    return caster.ray;
+  }
+
+  // The place being zoomed in on. One from another day wins only when it is clearly closer.
+  #placeNear([x, z]) {
+    const distance = (key) => {
+      const [px, pz] = places.get(key);
+      return Math.hypot(px - x, pz - z) * (this.dayKeys.has(key) ? 1 : 1.6);
+    };
+    return [...places.keys()].reduce((a, b) => (distance(b) < distance(a) ? b : a));
+  }
+
+  // Keeps a held place in the middle even when a touch cut its flight short, and brings back the level, daylit map once it is free.
+  #settle(share) {
+    const v = this.view;
+    const to =
+      this.stop === null ? { h: 0, el: Math.max(v.el, 0.7), minute: OVERVIEW_MINUTE, ...this.#offsets() } : this.#stopView(this.stop);
+    const keys = this.stop === null ? ['h', 'el', 'ox', 'oy', 'minute'] : ['x', 'z', 'h', 'ox', 'oy', 'minute'];
+    if (keys.every((k) => Math.abs(to[k] - v[k]) < 0.01)) return;
+    for (const k of keys) v[k] = mix(v[k], to[k], share);
+    this.renderer.shadowMap.needsUpdate = true;
   }
 
   get isOverview() {
@@ -561,23 +614,32 @@ export class MoscowScene {
     this.renderer.shadowMap.needsUpdate = true;
   }
 
-  zoom(factor) {
+  // Zooms towards a point of the canvas; coming close enough takes hold of the place there.
+  zoom(factor, px, py) {
     this.#touched();
-    this.view.d = clamp(this.view.d * factor, 26, FARTHEST);
+    const v = this.view;
+    const target = this.stop === null ? this.#groundAt(px, py) : null;
+    const d = clamp(v.d * factor, target ? 26 : this.#stopView(this.stop).d * 0.5, FARTHEST);
+    if (target) {
+      const k = d / v.d;
+      v.x = target[0] + (v.x - target[0]) * k;
+      v.z = target[1] + (v.z - target[1]) * k;
+    }
+    v.d = d;
     this.renderer.shadowMap.needsUpdate = true;
+    if (target && factor < 1 && d < OVERVIEW_FROM) this.onHold(this.#placeNear(target));
   }
 
   // Landmark under a point of the canvas, or null.
   pick(px, py) {
-    const ray = new T.Raycaster();
-    ray.setFromCamera(new T.Vector2((px / this.width) * 2 - 1, 1 - (py / this.height) * 2), this.camera);
+    const ray = this.#ray(px, py);
     let best = null;
     let nearest = Infinity;
     for (const [key, { group, mark }] of this.marks) {
       if (!group.visible) continue;
       const s = group.scale.x;
       const ball = new T.Sphere(new T.Vector3(group.position.x, mark.h * s, group.position.z), 12 * s);
-      const hit = ray.ray.intersectSphere(ball, new T.Vector3());
+      const hit = ray.intersectSphere(ball, new T.Vector3());
       const d = hit?.distanceTo(this.camera.position) ?? Infinity;
       if (d < nearest) [best, nearest] = [key, d];
     }
@@ -650,12 +712,14 @@ export class MoscowScene {
     this.#adapt(dt);
     const v = this.view;
     const { flight } = this;
+    const settle = this.calm ? 1 : 1 - Math.exp(-dt * 9);
     let u = 1;
     if (flight) {
       u = ease(clamp((now - flight.start) / flight.seconds));
       this.#fold(u);
-    } else if (!this.calm && this.stop !== null && now > this.idleSince) {
-      v.az += Math.min(dt, 0.1) * 0.05;
+    } else {
+      this.#settle(settle);
+      if (!this.calm && this.stop !== null && now > this.idleSince) v.az += Math.min(dt, 0.1) * 0.05;
     }
     this.#light(v);
     this.#placeCamera(v);
@@ -663,7 +727,6 @@ export class MoscowScene {
 
     for (const mesh of this.smallThings) mesh.visible = v.d < 3400; // smaller than a pixel from further out
     const sizes = this.#sizes(v.d);
-    const settle = this.calm ? 1 : 1 - Math.exp(-dt * 9);
     for (const [key, entry] of this.marks) {
       const { group, animate, focusedAt } = entry;
       entry.size = mix(entry.size, sizes.get(key), settle);

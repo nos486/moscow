@@ -69,7 +69,6 @@ h3 {
   padding: 0;
   display: grid;
   place-items: center;
-  pointer-events: auto;
 }
 #labels span {
   position: absolute;
