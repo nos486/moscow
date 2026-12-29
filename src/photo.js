@@ -45,7 +45,7 @@ async function articlePhoto({ wiki, noArticlePhoto }) {
   return read(page);
 }
 
-// For places without an article: photos taken on the spot whose file name also names the place.
+// Where the article has no fitting photo: ones taken on the spot whose file name also names the place.
 async function photoNearby({ near }, at) {
   if (!near) return null;
   const spot = { generator: 'geosearch', ggscoord: at.join('|'), ggsradius: 300, ggslimit: 50, ggsnamespace: 6 };
@@ -59,7 +59,7 @@ async function photoNearby({ near }, at) {
 
 async function search(stop, story) {
   let failed = null;
-  for (const source of [chosenFiles, articlePhoto, photoNearby]) {
+  for (const source of [chosenFiles, photoNearby, articlePhoto]) {
     try {
       const found = await source(story, stop.at);
       if (found) return found;
@@ -83,7 +83,7 @@ function lookUp(stop, story) {
 }
 
 export function photo(stop, story) {
-  const name = story.photo ?? stop.name;
+  const name = story.photo ?? story.about ?? stop.name;
   const image = el('img', { alt: name });
   const credit = el('a', { target: '_blank', rel: 'noopener' }, 'عکس داره میاد…');
   const figure = el('figure', { class: 'photo' }, [image, el('figcaption', {}, [name, credit])]);

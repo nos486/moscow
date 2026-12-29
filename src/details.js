@@ -31,10 +31,11 @@ function fromRedSquare([lat, lon]) {
 }
 
 function past(story) {
+  if (!story.history) return [];
   return [
     el('section', { class: 'story' }, [
-      el('h3', {}, 'تاریخچه'),
-      el('p', { class: 'built' }, `ساخت: ${story.built}`),
+      el('h3', {}, story.about ? `تاریخچه‌ی ${story.about}` : 'تاریخچه'),
+      story.built ? el('p', { class: 'built' }, `ساخت: ${story.built}`) : '',
       ...story.history.map((text) => el('p', {}, text)),
     ]),
     el('section', { class: 'story' }, [
@@ -86,7 +87,7 @@ export function stopDetails(day, index) {
   const stop = day.stops[index];
   const story = history[stop.key];
   return [
-    photo(stop, story),
+    story.history ? photo(stop, story) : '',
     facts([
       ['ساعت', clock(stop)],
       ['مدت', stop.to && duration(stop.to - stop.from)],
