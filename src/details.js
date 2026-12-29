@@ -1,7 +1,7 @@
 // Contents of the details sheet for a stop and for a whole day.
 import history from './history.json';
 import { photo } from './photo.js';
-import trip from './trip.json';
+import trip, { originOf } from './plan.js';
 import { clock, digits, duration, el, KINDS } from './text.js';
 
 const LINES = Object.fromEntries(trip.lines.map((l) => [l.id, l]));
@@ -72,7 +72,8 @@ function copyName(ru) {
   return button;
 }
 
-function journey(previous, stop) {
+// `skipped` is the optional stop in between, for whoever did go there.
+function journey(previous, stop, skipped) {
   const { leg } = stop;
   const rides = leg.rides.map((r) =>
     el('li', { style: `--line:${LINES[r.line].color}` }, [
@@ -87,6 +88,7 @@ function journey(previous, stop) {
     el('div', { class: 'links' }, [
       link(yandexRoute(previous, stop), 'نقشه‌ی این مسیر'),
       isHotel(previous) ? link(yandexFromHere(stop), 'مسیر از جایی که هستم') : '',
+      skipped ? link(yandexRoute(skipped, stop), `مسیر از ${skipped.name}`) : '',
     ]),
     isHotel(previous) || isHotel(stop)
       ? el('p', { class: 'hint' }, [
@@ -101,13 +103,14 @@ function journey(previous, stop) {
 export function stopDetails(day, index) {
   const stop = day.stops[index];
   const story = history[stop.key];
+  const origin = originOf(day.stops, index);
   return [
     story.history ? photo(stop, story) : '',
     facts([
       ['ساعت', clock(stop)],
       ['مدت', stop.to && duration(stop.to - stop.from)],
       ['هزینه برای هر نفر', stop.price],
-      ['نوع', KINDS[stop.kind].name],
+      ['نوع', KINDS[stop.kind].name + (stop.optional ? '، اختیاری' : '')],
     ]),
     stop.note ? el('p', { class: 'note' }, stop.note) : '',
     el('section', {}, [
@@ -120,15 +123,55 @@ export function stopDetails(day, index) {
         copyName(stop.ru),
       ]),
     ]),
-    stop.leg ? journey(day.stops[index - 1], stop) : '',
+    stop.leg ? journey(day.stops[origin], stop, origin < index - 1 ? day.stops[index - 1] : null) : '',
     ...past(story),
   ];
 }
 
-export function dayDetails(day) {
+function optionCard(option, chosen, pick) {
+  const list = (title, items) => [
+    el('h4', {}, title),
+    el(
+      'ul',
+      {},
+      items.map((text) => el('li', {}, text)),
+    ),
+  ];
+  const places = option.stops.filter((s) => s.kind !== 'move');
+  return el('section', { class: chosen ? 'option chosen' : 'option' }, [
+    el('h3', {}, option.name),
+    option.suggested ? el('p', { class: 'built' }, 'پیشنهاد من') : '',
+    ...list('خوبی‌هاش', option.good),
+    ...list('حواست باشه', option.mind),
+    el('h4', {}, 'هزینه برای هر نفر'),
+    el('p', {}, option.cost),
+    ...list(
+      'برنامه‌ش',
+      places.map((s) => `${clock(s).split(' ')[0]} ${s.name}${s.optional ? ' (اختیاری)' : ''}`),
+    ),
+    el(
+      'button',
+      { class: chosen ? 'second' : 'main', disabled: chosen, onclick: () => pick(option.id) },
+      chosen ? 'انتخاب شده' : 'همین رو می‌خوام',
+    ),
+  ]);
+}
+
+export function dayDetails(day, pick) {
   return [
     el('p', { class: 'date' }, `${day.date}، ${day.gregorian}`),
     el('p', { class: 'note' }, day.tip),
+    day.options
+      ? el('section', {}, [
+          el('h3', {}, 'از ۱۴:۱۵ به بعد، کدوم؟'),
+          el('p', {}, 'هوا خوب بود اولی رو برو، برف و سرمای شدید بود دومی. هر وقت خواستی عوضش کن.'),
+          el(
+            'div',
+            { class: 'options' },
+            day.options.map((o) => optionCard(o, o === day.option, pick)),
+          ),
+        ])
+      : '',
     ...day.extras.map((x) =>
       el('section', {}, [
         el('h3', {}, `جای اضافه: ${x.name}`),

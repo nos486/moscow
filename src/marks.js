@@ -1036,24 +1036,33 @@ export const MARKS = {
     people(b, 3, 3, 1, 9.6);
     return { b, h: 3.8, d: 50, az: 0.35 };
   },
-  ges2() {
+  tretyakov() {
     const b = new B();
-    b.box(0, 0, 0, 18, 4.6, 7, '#eceff4');
-    b.vault(0, 4.6, 0, 18, 1, '#9fd4e8', {});
-    b.roof(0, 4.6, 0, 18.2, 1.9, 7.3, '#bfe0ee');
-    b.wins(0, 0.4, 3.55, 17, 3.8, 14, 1, { hh: 3.3, ww: 0.85, c: '#ffe6b0' });
-    b.box(-7, 0, 4.4, 3, 6.6, 2, '#eceff4');
-    b.pyr(-7, 6.6, 4.4, 3.1, 1.6, '#7c93a0');
-    for (let i = 0; i < 4; i++) {
-      const x = -4.5 + i * 3;
-      b.cyl(x, 4, -2, 0.5, 9.5, '#2f6fd0', { s: 14 });
-      b.cyl(x, 13.5, -2, 0.62, 0.4, '#1f4fa0', { s: 14 });
-      b.glow(x, 14.2, -2, '#7fb6ff', 1.8);
+    const wallRed = '#b5493c';
+    b.box(0, 0, 0, 20, 5, 7, CREAM);
+    b.box(0, 5, 0, 20.4, 0.4, 7.4, SNOW);
+    b.box(0, 4.1, 3.56, 20, 0.7, 0.12, WHITE);
+    b.box(0, 0, 0.6, 7, 6.4, 7, wallRed);
+    b.roof(0, 6.4, 0.6, 7.6, 3.4, 7.4, SNOW, { ry: Math.PI / 2 });
+    b.pyr(0, 6.4, 4.12, 3.4, 3.6, wallRed);
+    b.arch(0, 6.5, 4.2, 1.7, 0.35, 0.3, WHITE);
+    b.cyl(0, 7.2, 4.35, 0.75, 0.12, GOLD, { rx: Math.PI / 2 });
+    b.box(0, 4.4, 4.16, 6.6, 0.9, 0.12, WHITE);
+    for (let i = 0; i < 11; i++) b.box(-3 + i * 0.6, 4.6, 4.26, 0.28, 0.5, 0.08, wallRed);
+    b.wins(0, 2.6, 4.14, 6, 1.5, 4, 1, { hh: 1.2, ww: 0.8 });
+    b.box(0, 0, 4.9, 3, 2.4, 1.6, WHITE);
+    b.roof(0, 2.4, 4.9, 3.2, 1.3, 1.9, wallRed, { ry: Math.PI / 2 });
+    b.box(0, 0, 5.74, 1.3, 1.7, 0.08, '#ffcf70', { em: 1 });
+    for (const s of [1, -1]) {
+      b.wins(s * 6.7, 0.5, 3.56, 5.6, 3.2, 4, 2);
+      b.tree(s * 7.5, 6.6, 1.2, 14);
+      b.lamp(s * 3, 7.6);
     }
-    const r = rng(3);
-    for (let i = 0; i < 12; i++) b.bare(-9 + r() * 18, 7 + r() * 4, 1.5);
-    people(b, 7, 12, 2, 6, 47);
-    return { b, h: 5.4, d: 60, az: -0.35 };
+    b.cyl(0, 0, 9.4, 0.8, 1, '#8d93a5', { s: 8 });
+    b.cyl(0, 1, 9.4, 0.32, 1.7, '#3d4254', { rt: 0.24 });
+    b.sph(0, 2.95, 9.4, 0.3, '#3d4254');
+    people(b, 4, 6, 1.4, 10);
+    return { b, h: 4.4, d: 58, az: -0.35 };
   },
   redoct() {
     const b = new B();
@@ -1254,64 +1263,6 @@ export const MARKS = {
     b.lamp(6.5, 1);
     b.garland([-6.5, 5.6, -2.8], [6.5, 5.6, -2.8], 22, 0.6);
     return { b, h: 2.6, d: 44, az: 0.35, steam: 1, steamAt: [0, 0, 4] };
-  },
-  city() {
-    const b = new B();
-    const g = ['#6fa6c9', '#89b9d6', '#5b86b0', '#a8cbe0'];
-    const tw = (x, z, w, h, c, k = 1, tws = 0) => {
-      const n = tws ? 14 : 1;
-      for (let i = 0; i < n; i++)
-        b.cyl(x, (i * h) / n, z, w * 0.7071 * (1 - ((1 - k) * i) / n), h / n, c, {
-          rt: w * 0.7071 * (1 - ((1 - k) * (i + 1)) / n),
-          s: 4,
-          ry: Math.PI / 4 + i * tws,
-        });
-      const r = rng(Math.round(x * 31 + h * 7 + 999));
-      if (!tws)
-        for (let j = 0; j < h / 0.8; j++)
-          for (let i = 0; i < 4; i++)
-            if (r() > 0.35) {
-              const kk = 1 - ((1 - k) * j * 0.8) / h;
-              b.box(
-                x + (i - 1.5) * w * 0.23 * kk,
-                0.4 + j * 0.8,
-                z + w * 0.5 * kk,
-                w * 0.16,
-                0.42,
-                0.06,
-                r() > 0.3 ? '#ffe2a0' : '#bfe6ff',
-                { em: 1 },
-              );
-            } else if (0) {
-            }
-      if (tws)
-        for (let i = 0; i < 60; i++) {
-          const f = i / 60;
-          for (let q = 0; q < 4; q++) {
-            const a = (Math.PI / 4) * 0 + f * 14 * tws + q * 1.5708 + 0.785;
-            b.glow(x + Math.sin(a) * w * 0.72, f * h, z + Math.cos(a) * w * 0.72, '#ffb36b', 0.55);
-          }
-        }
-      b.glow(x, h + 0.4, z, '#ff6a5a', 2);
-    };
-    tw(-6, -6, 3, 20, g[0], 0.8);
-    tw(-2.4, -8, 2.8, 24, g[1], 0.55);
-    tw(1.2, -5.5, 2.8, 15, g[2], 1, 0.11);
-    tw(5, -7.5, 3, 22, '#b9784a', 0.7);
-    tw(8.4, -5, 2.6, 16, g[3]);
-    tw(-9.6, -5, 2.6, 13, g[2]);
-    tw(4, -3, 2.4, 10, g[3]);
-    tw(-4, -2.6, 2.4, 9, g[1]);
-    b.box(0, 0.02, 4, 34, 0.12, 7, '#5f93b5');
-    b.box(0, 0, -0.2, 30, 0.7, 0.6, '#aab2c4');
-    b.box(0, 0, 8.4, 34, 0.6, 2, '#cfd4e0');
-    for (let i = 0; i < 9; i++) {
-      b.lamp(-12 + i * 3, 8.6, 2.2);
-      b.bare(-10.6 + i * 3, 9.4, 1.4);
-    }
-    b.person(-1, 8.2, '#c5303a', 0.9);
-    b.person(0, 8.2, '#2a62b8', 0.9);
-    return { b, h: 8.4, d: 74, az: 0.16, el: 0.3 };
   },
   depo() {
     const b = new B();

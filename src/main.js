@@ -1,13 +1,13 @@
 import '@fontsource-variable/vazirmatn/wght.css';
 import './style.css';
-import trip from './trip.json';
+import trip, { choose, remember } from './plan.js';
 import { dayDetails, stopDetails } from './details.js';
 import { clock, digits, el, KINDS, stopNumbers } from './text.js';
 import { MoscowScene } from './scene.js';
 
 const $ = (id) => document.getElementById(id);
 const ui = Object.fromEntries(
-  ['scene', 'labels', 'days', 'panel', 'when', 'name', 'open', 'stops', 'sheet', 'cover'].map((id) => [id, $(id)]),
+  ['scene', 'labels', 'days', 'panel', 'when', 'name', 'open', 'choice', 'stops', 'sheet', 'cover'].map((id) => [id, $(id)]),
 );
 const header = document.querySelector('header');
 const wide = matchMedia('(min-width: 900px), (max-height: 480px)'); // details sit beside the scene, not below it
@@ -15,15 +15,21 @@ const wide = matchMedia('(min-width: 900px), (max-height: 480px)'); // details s
 const state = { day: 0, stop: null, sheet: false };
 let scene = null;
 let ready = false;
+let shownOption = null;
 
-/* ---------- address: #/day/stop/info, both counted from 1 ---------- */
+/* ---------- address: #/day/stop/info, both counted from 1; a day with options adds its letter, as in #/3b ---------- */
 
 const address = ({ day, stop, sheet }) =>
-  '#/' + [day + 1, stop === null ? (sheet ? 0 : null) : stop + 1, sheet ? 'info' : null].filter((x) => x !== null).join('/');
+  '#/' +
+  [day + 1 + (trip.days[day].option?.id ?? ''), stop === null ? (sheet ? 0 : null) : stop + 1, sheet ? 'info' : null]
+    .filter((x) => x !== null)
+    .join('/');
 
 function readAddress() {
   const [day, stop, info] = location.hash.replace(/^#\/?/, '').split('/');
-  const d = trip.days[day - 1] ? day - 1 : 0;
+  const [, number, option] = day.match(/^(\d+)([a-z]?)$/) ?? [];
+  const d = trip.days[number - 1] ? number - 1 : 0;
+  if (option && trip.days[d].options) choose(trip.days[d], option);
   return { day: d, stop: trip.days[d].stops[stop - 1] ? stop - 1 : null, sheet: info === 'info' };
 }
 
@@ -37,8 +43,10 @@ function firstVisitDay() {
 
 // `next` holds only what changes; `stay` leaves the camera where it is. Opening the sheet adds a history step, so the phone's back button closes it.
 function go(next, { fromHistory = false, stay = false } = {}) {
-  const before = { ...state };
+  const before = { ...state, option: shownOption };
   Object.assign(state, next);
+  shownOption = trip.days[state.day].option;
+  const redrawn = state.day !== before.day || shownOption !== before.option;
   const opened = state.sheet && !before.sheet;
   if (!fromHistory) {
     if (opened) history.pushState({ sheet: true }, '', address(state));
@@ -47,10 +55,18 @@ function go(next, { fromHistory = false, stay = false } = {}) {
   drawUi();
   if (!ready) return;
   scene.setFree(freeSpace());
-  if (state.day !== before.day) scene.setDay(state.day);
+  if (redrawn) scene.setDay(state.day);
   if (stay) return;
-  if (state.day !== before.day || state.stop !== before.stop) state.stop === null ? scene.showDay() : scene.showStop(state.stop);
+  if (redrawn || state.stop !== before.stop) state.stop === null ? scene.showDay() : scene.showStop(state.stop);
   else if (state.sheet !== before.sheet) scene.reframe();
+}
+
+// What was already visited that day stays open; a place that only the other option has does not.
+function pickOption(id) {
+  const day = trip.days[state.day];
+  choose(day, id);
+  remember(day);
+  go({ stop: state.stop !== null && state.stop < day.shared.length ? state.stop : null });
 }
 
 // Also the way back after wandering off over the map.
@@ -83,7 +99,11 @@ function drawDays() {
 }
 
 function badge(stop, number) {
-  return el('i', { class: 'badge', style: `--kind:${KINDS[stop.kind].color}`, 'aria-hidden': 'true' }, number ? digits(number) : '');
+  return el(
+    'i',
+    { class: stop.optional ? 'badge maybe' : 'badge', style: `--kind:${KINDS[stop.kind].color}`, 'aria-hidden': 'true' },
+    number ? digits(number) : '',
+  );
 }
 
 function drawUi() {
@@ -94,13 +114,17 @@ function drawUi() {
 
   ui.when.textContent = stop ? clock(stop) : `${day.date}، ${day.gregorian}`;
   ui.name.textContent = stop ? stop.name : day.title;
-  ui.open.textContent = stop ? 'مشخصات و تاریخچه' : 'نکته‌های روز';
+  ui.open.textContent = stop ? 'مشخصات و تاریخچه' : day.options ? 'مقایسه‌ی دو گزینه' : 'نکته‌های روز';
+  drawChoice(day);
 
-  if (ui.stops.dataset.day !== String(state.day)) {
-    ui.stops.dataset.day = state.day;
+  const version = state.day + (day.option?.id ?? '');
+  if (ui.stops.dataset.day !== version) {
+    ui.stops.dataset.day = version;
     ui.stops.replaceChildren(
       el('button', { onclick: showWholeDay }, 'کل روز'),
-      ...day.stops.map((s, i) => el('button', { onclick: () => go({ stop: i }) }, [badge(s, numbers[i]), s.name])),
+      ...day.stops.map((s, i) =>
+        el('button', { onclick: () => go({ stop: i }) }, [badge(s, numbers[i]), s.name, s.optional ? el('small', {}, 'اختیاری') : '']),
+      ),
     );
     ui.stops.scrollTo({ left: 0 });
     drawLabels(day, numbers);
@@ -112,6 +136,18 @@ function drawUi() {
   });
 
   drawSheet(day, numbers);
+}
+
+function drawChoice(day) {
+  ui.choice.hidden = !day.options;
+  ui.choice.replaceChildren(
+    ...(day.options ?? []).map((o) =>
+      el('button', { 'aria-pressed': String(o === day.option), onclick: () => o !== day.option && pickOption(o.id) }, [
+        o.name,
+        o.suggested ? el('small', {}, 'پیشنهاد من') : '',
+      ]),
+    ),
+  );
 }
 
 function drawSheet(day, numbers) {
@@ -134,7 +170,7 @@ function drawSheet(day, numbers) {
       stop === null ? 'اولین جا' : 'بعدی',
     ),
   ]);
-  const body = stop === null ? dayDetails(day) : stopDetails(day, stop);
+  const body = stop === null ? dayDetails(day, pickOption) : stopDetails(day, stop);
   const title = el('h2', { id: 'sheet-title', tabindex: '-1' }, stop === null ? day.title : day.stops[stop].name);
   const close = el('button', { class: 'close', 'aria-label': 'بستن', onclick: closeSheet }, '×');
   ui.sheet.replaceChildren(
@@ -265,8 +301,11 @@ function freeSpace() {
 function openLandmark(key, sheet = true) {
   const here = trip.days[state.day].stops.findIndex((s) => s.key === key);
   if (here >= 0) return go({ stop: state.stop !== null && trip.days[state.day].stops[state.stop].key === key ? state.stop : here, sheet });
-  const day = trip.days.findIndex((d) => d.stops.some((s) => s.key === key));
-  go({ day, stop: trip.days[day].stops.findIndex((s) => s.key === key), sheet });
+  const has = (stops) => stops.some((s) => s.key === key);
+  const order = [trip.days[state.day], ...trip.days];
+  const day = order.find((d) => has(d.stops)) ?? order.find((d) => d.options?.some((o) => has(o.stops)));
+  if (!has(day.stops)) choose(day, day.options.find((o) => has(o.stops)).id);
+  go({ day: trip.days.indexOf(day), stop: day.stops.findIndex((s) => s.key === key), sheet });
 }
 
 function listenToTouch() {
@@ -346,6 +385,7 @@ function start3d() {
 /* ---------- begin ---------- */
 
 Object.assign(state, location.hash ? readAddress() : { day: firstVisitDay() });
+shownOption = trip.days[state.day].option;
 drawDays();
 drawUi();
 ui.open.onclick = () => go({ sheet: true });

@@ -1,5 +1,5 @@
 // Where everything stands: real coordinates at one scale, nothing moved or squeezed.
-import trip from './trip.json';
+import trip, { versions } from './plan.js';
 
 const CENTER = [55.7536, 37.6206]; // Red Square
 export const METRES = 5; // in one unit of the scene
@@ -32,7 +32,7 @@ export const lines = trip.lines.map((l) => ({ ...l, points: (l.loop ? [...l.path
 
 export const canal = trip.canal.map(project);
 
-export const places = new Map(trip.days.flatMap((day) => day.stops.map((s) => [s.key, project(s.at)])));
+export const places = new Map(versions.flat().map((s) => [s.key, project(s.at)]));
 
 // Ground path of the trip leg that ends at `stop`: walking bits plus metro rides on their lines.
 export function legSegments(previous, stop) {

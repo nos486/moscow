@@ -2,7 +2,7 @@ import * as T from 'three';
 import { B, MARKS, plane, addSteam, steam, rng } from './marks.js';
 import { METRES, places, river, canal, lines, legSegments, distanceToPath } from './layout.js';
 import { lightAt } from './light.js';
-import trip from './trip.json';
+import trip, { originOf, versions } from './plan.js';
 
 const FOV = 40;
 const TAN = Math.tan((FOV / 2) * (Math.PI / 180));
@@ -14,7 +14,7 @@ const CITY = 1950; // radius of the built-up area; beyond it only woods
 const DETAIL = 78; // small houses stand this close to a landmark, whole blocks further out
 const FOOTPRINT = 11; // half the width of a typical landmark model
 // Who stays when landmarks grow on the map and there is no room for all of them.
-const FAMOUS = ['basil', 'redsq', 'cathedrals', 'saviour', 'bolshoi', 'vdnkh', 'cosmos', 'ferris', 'city', 'novodevichy', 'cable'];
+const FAMOUS = ['basil', 'redsq', 'cathedrals', 'saviour', 'bolshoi', 'vdnkh', 'cosmos', 'ferris', 'novodevichy', 'cable'];
 const HOUSES = ['#e8cfae', '#dca894', '#ecdcb8', '#b7cbd0', '#d8b9b4', '#cfd4dd', '#e2c08c', '#c7b3a2'];
 
 const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
@@ -249,7 +249,9 @@ export class MoscowScene {
 
   #city() {
     const spots = [...places.values()];
-    const roads = trip.days.flatMap((day) => day.stops.slice(1).map((s, i) => legSegments(day.stops[i], s).flatMap((q) => q.points)));
+    const roads = versions.flatMap((stops) =>
+      stops.slice(1).map((s, i) => legSegments(stops[originOf(stops, i + 1)], s).flatMap((q) => q.points)),
+    );
     const R = rng(1180);
     const nearest = (x, z) => Math.min(...spots.map((s) => Math.hypot(x - s[0], z - s[1])));
     const open = (x, z, half) =>
@@ -432,7 +434,7 @@ export class MoscowScene {
     const { stops } = trip.days[index];
     this.dayKeys = new Set(stops.map((s) => s.key));
     stops.slice(1).forEach((stop, i) => {
-      const segments = legSegments(stops[i], stop);
+      const segments = legSegments(stops[originOf(stops, i + 1)], stop);
       const path = segments.flatMap((s) => s.points);
       let offset = 0;
       const meshes = segments.map((s) => {
@@ -446,7 +448,7 @@ export class MoscowScene {
           mesh.material.uniforms.to.value = offset - 12.5;
         }
         this.scene.add(mesh);
-        this.route.push({ mesh, leg: i + 1, path, length: offset });
+        this.route.push({ mesh, leg: i + 1, path, length: offset, optional: stop.optional });
       }
     });
   }
@@ -501,7 +503,7 @@ export class MoscowScene {
     const to = this.#stopView(index);
     const far = Math.hypot(to.x - this.view.x, to.z - this.view.z);
     entry.focusedAt = this.now + (far > 5 ? 1.1 : 0);
-    const leg = before === index - 1 && far > 5 ? index : null;
+    const leg = index > 0 && before === originOf(trip.days[this.day].stops, index) && far > 5 ? index : null;
     this.#fly(to, quick ? 0 : far < 5 ? 0.6 : mix(1.5, 3, clamp(far / 1500)), leg);
   }
 
@@ -801,11 +803,12 @@ export class MoscowScene {
     }
     const travelling = flight?.leg ?? null;
     this.bead.visible = false;
-    for (const { mesh, leg, path, length } of this.route) {
+    for (const { mesh, leg, path, length, optional } of this.route) {
       const { uniforms } = mesh.material;
       const end = length > 36 ? length - 12.5 : 1e9;
       uniforms.width.value = width;
-      uniforms.opacity.value = this.stop === null || leg === travelling || (travelling === null && leg === this.stop) ? 1 : 0.4;
+      uniforms.opacity.value =
+        leg === travelling || (travelling === null && leg === this.stop) ? 1 : this.stop === null && !optional ? 1 : 0.4;
       uniforms.to.value = leg === travelling ? Math.min(end, u * length) : end;
       if (leg !== travelling || this.bead.visible) continue;
       const [x, z] = pointAlong(path, u * length);
