@@ -363,6 +363,11 @@ dd {
   border: 1.5px solid #b9bddb;
   color: var(--ink);
 }
+section > .hint {
+  margin-top: 8px;
+  font-size: 14px;
+  color: var(--mute);
+}
 section h3 {
   font-size: 16px;
   font-weight: 700;

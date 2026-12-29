@@ -11,6 +11,9 @@ const MODE = { metro: 'مترو', walk: 'پیاده', car: 'ماشین' };
 
 const yandexPlace = (ru) => 'https://yandex.com/maps/?text=' + encodeURIComponent('Москва, ' + ru);
 const yandexRoute = (from, to) => `https://yandex.com/maps/?rtext=${from.at}~${to.at}&rtt=${ROUTE_TYPE[to.leg.mode]}`;
+const yandexFromHere = (to) => `https://yandex.com/maps/?rtext=~${to.at}&rtt=${ROUTE_TYPE[to.leg.mode]}`;
+const isHotel = (stop) => stop.key === 'hotel';
+const routeName = (stop) => (isHotel(stop) ? 'مترو دینامو' : stop.name);
 const link = (href, text, main) => el('a', { href, target: '_blank', rel: 'noopener', class: main ? 'main' : 'second' }, text);
 const russian = (text) => el('bdi', { lang: 'ru', dir: 'ltr' }, text);
 
@@ -69,7 +72,8 @@ function copyName(ru) {
   return button;
 }
 
-function journey(leg) {
+function journey(previous, stop) {
+  const { leg } = stop;
   const rides = leg.rides.map((r) =>
     el('li', { style: `--line:${LINES[r.line].color}` }, [
       `${LINES[r.line].name}، ${digits(r.stations)} ایستگاه`,
@@ -77,9 +81,20 @@ function journey(leg) {
     ]),
   );
   return el('section', {}, [
-    el('h3', {}, 'از جای قبلی تا اینجا'),
+    el('h3', {}, `از ${routeName(previous)} تا ${isHotel(stop) ? routeName(stop) : 'اینجا'}`),
     el('p', {}, `${MODE[leg.mode]}، حدود ${duration(leg.minutes)}، ${digits(leg.km)} کیلومتر`),
     rides.length ? el('ol', { class: 'rides' }, rides) : '',
+    el('div', { class: 'links' }, [
+      link(yandexRoute(previous, stop), 'نقشه‌ی این مسیر'),
+      isHotel(previous) ? link(yandexFromHere(stop), 'مسیر از جایی که هستم') : '',
+    ]),
+    isHotel(previous) || isHotel(stop)
+      ? el('p', { class: 'hint' }, [
+          'به جای هتل، مترو دینامو توی مسیره. اگر یاندکس نوشت ',
+          russian('Аэропорт'),
+          '، منظورش محله‌ی دور همین ایستگاهه، نه فرودگاه.',
+        ])
+      : '',
   ]);
 }
 
@@ -101,13 +116,12 @@ export function stopDetails(day, index) {
       el('p', { class: 'ru' }, russian(stop.ru)),
       el('div', { class: 'links' }, [
         link(yandexPlace(stop.ru), 'نقشه‌ی یاندکس', true),
-        stop.leg ? link(yandexRoute(day.stops[index - 1], stop), 'مسیر از جای قبلی') : '',
         stop.site ? link(stop.site, 'سایت رسمی') : '',
         copyName(stop.ru),
       ]),
     ]),
+    stop.leg ? journey(day.stops[index - 1], stop) : '',
     ...past(story),
-    stop.leg ? journey(stop.leg) : '',
   ];
 }
 
